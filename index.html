@@ -2058,6 +2058,36 @@
       }
     };
 
+    // ==================== MONITORING MINGGUAN & DATA SASARAN ====================
+    window.switchMonSub = function(sub) {
+      const views = {
+        input: document.getElementById('viewMonInput'),
+        sasaran: document.getElementById('viewMonSasaran'),
+        sheet: document.getElementById('viewMonSheet')
+      };
+      const btns = {
+        input: document.getElementById('btnSubInput'),
+        sasaran: document.getElementById('btnSubSasaran'),
+        sheet: document.getElementById('btnSubSheet')
+      };
+
+      Object.keys(views).forEach(k => {
+        if (views[k]) views[k].classList.toggle('hidden', k !== sub);
+        if (btns[k]) {
+          btns[k].className = k === sub
+            ? 'px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white transition'
+            : 'px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition';
+        }
+      });
+
+      if (sub === 'input') loadFormMingguan();
+      if (sub === 'sasaran') {
+        toggleAddSasFields();
+        loadDaftarSasaran();
+      }
+      if (sub === 'sheet') loadSheetMingguan();
+    };
+
     window.toggleAddSasFields = function() {
       const kat = document.getElementById('addSasKategori').value;
       document.querySelectorAll('.bumil-only').forEach(el => {
