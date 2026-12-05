@@ -1869,6 +1869,14 @@
 
         const noBorder = { style: BorderStyle.NONE, size: 0, color: 'auto' };
         const noBorders = { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder };
+        const tableNoBorders = {
+          top: noBorder,
+          bottom: noBorder,
+          left: noBorder,
+          right: noBorder,
+          insideHorizontal: noBorder,
+          insideVertical: noBorder
+        };
         const doubleBottomBorder = {
           top: noBorder,
           left: noBorder,
@@ -1986,6 +1994,14 @@
               children: [
                 new Table({
                   width: { size: 100, type: WidthType.PERCENTAGE },
+                  borders: {
+                    top: noBorder,
+                    left: noBorder,
+                    right: noBorder,
+                    insideHorizontal: noBorder,
+                    insideVertical: noBorder,
+                    bottom: { style: BorderStyle.DOUBLE, size: 18, color: '000000' }
+                  },
                   rows: [kopRow]
                 }),
                 new Paragraph({
@@ -2002,6 +2018,7 @@
                 }),
                 new Table({
                   width: { size: 100, type: WidthType.PERCENTAGE },
+                  borders: tableNoBorders,
                   rows: [
                     new TableRow({
                       children: [
