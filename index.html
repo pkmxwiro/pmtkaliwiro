@@ -1319,28 +1319,6 @@
     };
 
     // ==================== RENDER OVERLAY GEOTAGGING (PERSIS GAMBAR REFERENSI) ====================
-    function kompresFotoOtomatis(sourceDataUrl) {
-      return new Promise((resolve) => {
-        const img = new Image();
-        img.onload = function() {
-          const MAX_W = 1280;
-          let width = img.width;
-          let height = img.height;
-          if (width > MAX_W) {
-            height = Math.round((height * MAX_W) / width);
-            width = MAX_W;
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-          resolve(canvas.toDataURL('image/jpeg', 0.85));
-        };
-        img.onerror = () => resolve(sourceDataUrl);
-        img.src = sourceDataUrl;
-      });
-    }
-
     function renderGeotaggingPadaFoto(sourceDataUrl, tglStr, jamStr, alamatStr, koordStr) {
       return new Promise((resolve) => {
         const img = new Image();
@@ -1547,7 +1525,7 @@
       let suksesCount = 0;
       for (const item of queue) {
         let driveUrl = '#';
-        let thumbUrl = await kompresFotoOtomatis(item.dataUrl);
+        let thumbUrl = item.dataUrl;
         let fileId = 'sim_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
         let savedFileName = `${desa}_${kondisi.replace(/\s+/g, '')}_H${hariKe}_${item.jenis}_${Date.now()}.jpg`;
 
@@ -1555,15 +1533,13 @@
           try {
             const resp = await fetch(gasBridgeUrl, {
               method: 'POST',
-              redirect: 'follow',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
               body: JSON.stringify({
                 desa,
                 kondisi,
                 hariKe,
                 jenisFoto: item.jenis,
                 fileName: item.fileName,
-                dataUrl: thumbUrl
+                dataUrl: item.dataUrl
               })
             });
             const resJson = await resp.json();
@@ -1572,11 +1548,9 @@
               thumbUrl = resJson.thumbUrl;
               fileId = resJson.fileId;
               savedFileName = resJson.fileName;
-            } else {
-              showToast('Drive Bridge menolak: ' + (resJson.error || 'Cek izin script'), 'error');
             }
           } catch (e) {
-            showToast('Koneksi ke Google Drive Bridge gagal (cek izin Deploy: Anyone / koneksi).', 'warning');
+            showToast('Gagal kirim ke Google Drive Bridge, menyimpan log lokal.', 'warning');
           }
         }
 
@@ -1685,8 +1659,6 @@
         try {
           await fetch(gasBridgeUrl, {
             method: 'POST',
-            redirect: 'follow',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify({ action: 'deleteFoto', fileId })
           });
         } catch (e) {}
@@ -1697,50 +1669,31 @@
       } else {
         await deleteDoc(pubDoc('pmt_photos', docId));
       }
-
       showToast('Foto berhasil dihapus.', 'success');
       loadPhotos();
     };
 
-    async function ambilGambarBase64ViaBridge(fileId, fallbackUrl, mimeType = 'image/jpeg') {
-      if (fallbackUrl && fallbackUrl.startsWith('data:image/')) return fallbackUrl;
+    async function ambilLogoKopAsli() {
+      if (cachedLogoBase64) return cachedLogoBase64;
 
-      // 1. Ambil Base64 langsung dari Google Apps Script Bridge (bebas CORS & 100% terbaca di Word)
-      if (fileId && !fileId.startsWith('sim_') && gasBridgeUrl && gasBridgeUrl.startsWith('http')) {
+      if (logoDriveFileId && gasBridgeUrl && gasBridgeUrl.startsWith('http')) {
         try {
           const resp = await fetch(gasBridgeUrl, {
             method: 'POST',
-            redirect: 'follow',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'getFileBase64', fileId })
+            body: JSON.stringify({ action: 'getLogoBase64', fileId: logoDriveFileId })
           });
           const resJson = await resp.json();
-          if (resJson.success && resJson.dataUrl && resJson.dataUrl.startsWith('data:image/')) {
-            return resJson.dataUrl;
+          if (resJson.success && resJson.dataUrl) {
+            cachedLogoBase64 = resJson.dataUrl;
+            return cachedLogoBase64;
           }
         } catch (e) {}
       }
 
-      // 2. Fallback konversi kanvas jika URL mengizinkan CORS
-      if (fallbackUrl) {
-        const converted = await urlToDataUrl(fallbackUrl, mimeType, true);
-        if (converted && converted.startsWith('data:image/')) return converted;
-      }
-
-      return '';
-    }
-
-    async function ambilLogoKopAsli() {
-      if (cachedLogoBase64 && cachedLogoBase64.startsWith('data:image/')) return cachedLogoBase64;
-
       if (logoDriveFileId) {
-        const fromBridge = await ambilGambarBase64ViaBridge(
-          logoDriveFileId,
-          `https://lh3.googleusercontent.com/d/${logoDriveFileId}=w300`,
-          'image/png'
-        );
-        if (fromBridge && fromBridge.startsWith('data:image/')) {
-          cachedLogoBase64 = fromBridge;
+        const thumbAttempt = await urlToDataUrl(`https://drive.google.com/thumbnail?id=${logoDriveFileId}&sz=w300`);
+        if (thumbAttempt && thumbAttempt.startsWith('data:')) {
+          cachedLogoBase64 = thumbAttempt;
           return cachedLogoBase64;
         }
       }
@@ -1800,7 +1753,7 @@
       return c.toDataURL('image/png');
     }
 
-    function urlToDataUrl(url, mimeType = 'image/jpeg', strictDataUrl = false) {
+    function urlToDataUrl(url) {
       return new Promise((resolve) => {
         if (!url) return resolve('');
         if (url.startsWith('data:')) return resolve(url);
@@ -1812,107 +1765,109 @@
             c.width = img.width;
             c.height = img.height;
             c.getContext('2d').drawImage(img, 0, 0);
-            resolve(c.toDataURL(mimeType, 0.9));
+            resolve(c.toDataURL('image/jpeg', 0.85));
           } catch (e) {
-            resolve(strictDataUrl ? '' : url);
+            resolve(url);
           }
         };
-        img.onerror = () => resolve(strictDataUrl ? '' : url);
+        img.onerror = () => resolve(url);
         img.src = url;
       });
     }
 
     window.exportGaleriToWord = async function() {
-      const btnWord = document.getElementById('btnExportWord');
-      if (btnWord) {
-        btnWord.disabled = true;
-        btnWord.innerHTML = '<span class="animate-spin inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full"></span><span class="text-[9px]">Proses</span>';
-      }
+      const desa = document.getElementById('filterDesaFoto').value;
+      const kondisi = document.getElementById('filterKondisi').value.toUpperCase();
+      const hariKe = document.getElementById('filterHari').value || '1';
+      const tahun = new Date().getFullYear();
 
-      try {
-        // Pastikan data foto sesuai filter saat ini sudah dimuat terlebih dahulu
-        await loadPhotos();
+      const logoKopDataUrl = await ambilLogoKopAsli();
+      const fotoBahan = lastLoadedPhotos.Bahan[0] ? await urlToDataUrl(lastLoadedPhotos.Bahan[0].thumbUrl) : '';
+      const fotoJadi = lastLoadedPhotos.Jadi[0] ? await urlToDataUrl(lastLoadedPhotos.Jadi[0].thumbUrl) : '';
+      const fotoPenerima = lastLoadedPhotos.Penerima[0] ? await urlToDataUrl(lastLoadedPhotos.Penerima[0].thumbUrl) : '';
 
-        const desa = document.getElementById('filterDesaFoto').value;
-        const kondisi = document.getElementById('filterKondisi').value.toUpperCase();
-        const hariKe = document.getElementById('filterHari').value || '1';
-        const tahun = new Date().getFullYear();
+      const imgTag = (src) => src
+        ? `<img src="${src}" width="255" height="285" style="width:255px; height:285px; object-fit:cover;">`
+        : `<div style="width:255px; height:285px; border:1px dashed #94a3b8; line-height:285px; color:#64748b; font-size:10pt;">Belum ada foto</div>`;
 
-        const logoKopDataUrl = await ambilLogoKopAsli();
+      const htmlWord = `
+        <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+        <head>
+          <meta charset='utf-8'>
+          <style>
+            @page { size: A4 portrait; margin: 1.2cm 1.5cm 1.2cm 1.5cm; }
+            body { font-family: Arial, sans-serif; margin: 0; padding: 0; }
+            p.kop { margin: 0; padding: 0; mso-margin-top-alt: 0pt; mso-margin-bottom-alt: 0pt; line-height: 1.15; }
+          </style>
+        </head>
+        <body>
+          <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; border-bottom: 3px double #000000; padding-bottom: 4px; margin-bottom: 10px;">
+            <tr>
+              <td width="15%" align="center" valign="middle" style="padding-bottom:6px;">
+                <img src="${logoKopDataUrl}" width="68" height="78" style="width:68px; height:78px;">
+              </td>
+              <td width="85%" align="center" valign="middle" style="padding-bottom:6px;">
+                <p class="kop" style="font-size:13pt; font-weight:normal;">PEMERINTAH KABUPATEN WONOSOBO</p>
+                <p class="kop" style="font-size:13pt; font-weight:normal;">DINAS KESEHATAN</p>
+                <p class="kop" style="font-size:16pt; font-weight:bold;">PUSKESMAS KALIWIRO</p>
+                <p class="kop" style="font-size:9.5pt;">Jalan Selomanik Nomor 02 Kaliwiro Jawa Tengah 56364</p>
+                <p class="kop" style="font-size:9.5pt;">Telepon 0882-2975-8069</p>
+                <p class="kop" style="font-size:9.5pt;">Laman puskesmas-kaliwiro.wonosobokab.go.id, Pos-el pkmkaliwiro@gmail.com</p>
+              </td>
+            </tr>
+          </table>
 
-        const itemBahan = lastLoadedPhotos.Bahan[0];
-        const itemJadi = lastLoadedPhotos.Jadi[0];
-        const itemPenerima = lastLoadedPhotos.Penerima[0];
+          <p class="kop" align="center" style="font-size:11pt; font-weight:bold; margin-top:8px; margin-bottom:12px;">
+            DOKUMENTASI PEMBERIAN PMT LOKAL BAGI ${kondisi} DESA ${desa} HARI KE-${hariKe} TAHUN ${tahun}
+          </p>
 
-        const fotoBahan = itemBahan ? await ambilGambarBase64ViaBridge(itemBahan.fileId, itemBahan.thumbUrl) : '';
-        const fotoJadi = itemJadi ? await ambilGambarBase64ViaBridge(itemJadi.fileId, itemJadi.thumbUrl) : '';
-        const fotoPenerima = itemPenerima ? await ambilGambarBase64ViaBridge(itemPenerima.fileId, itemPenerima.thumbUrl) : '';
+          <table width="100%" cellpadding="4" cellspacing="0" style="border-collapse:collapse;">
+            <tr>
+              <td width="50%" align="center" valign="top">${imgTag(fotoBahan)}</td>
+              <td width="50%" align="center" valign="top">${imgTag(fotoJadi)}</td>
+            </tr>
+            <tr>
+              <td colspan="2" align="center" valign="top" style="padding-top:10px;">
+                ${imgTag(fotoPenerima)}
+              </td>
+            </tr>
+          </table>
+        </body>
+        </html>
+      `;
 
-        const imgTag = (src) => src
-          ? `<img src="${src}" width="250" height="245" style="width:250px; height:245px; object-fit:cover;">`
-          : `<div style="width:250px; height:245px; border:1px dashed #94a3b8; line-height:245px; color:#64748b; font-size:10pt;">Belum ada foto</div>`;
+      const blob = new Blob(['\ufeff', htmlWord], { type: 'application/msword' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Dokumentasi_PMT_${desa}_${kondisi.replace(/\s+/g, '_')}_Hari_${hariKe}.doc`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('File Word ber-Kop resmi berhasil diunduh!', 'success');
+    };
 
-        const htmlWord = `
-          <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
-          <head>
-            <meta charset='utf-8'>
-            <style>
-              @page { size: A4 portrait; margin: 1cm 1.5cm 1cm 1.5cm; }
-              body { font-family: Arial, sans-serif; margin: 0; padding: 0; }
-              p.kop { margin: 0; padding: 0; mso-margin-top-alt: 0pt; mso-margin-bottom-alt: 0pt; line-height: 1.15; }
-            </style>
-          </head>
-          <body>
-            <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; border-bottom: 3px double #000000; padding-bottom: 4px; margin-bottom: 8px;">
-              <tr>
-                <td width="15%" align="center" valign="middle" style="padding-bottom:6px;">
-                  <img src="${logoKopDataUrl}" width="66" height="76" style="width:66px; height:76px;">
-                </td>
-                <td width="85%" align="center" valign="middle" style="padding-bottom:6px;">
-                  <p class="kop" style="font-size:13pt; font-weight:normal;">PEMERINTAH KABUPATEN WONOSOBO</p>
-                  <p class="kop" style="font-size:13pt; font-weight:normal;">DINAS KESEHATAN</p>
-                  <p class="kop" style="font-size:16pt; font-weight:bold;">PUSKESMAS KALIWIRO</p>
-                  <p class="kop" style="font-size:9.5pt;">Jalan Selomanik Nomor 02 Kaliwiro Jawa Tengah 56364</p>
-                  <p class="kop" style="font-size:9.5pt;">Telepon 0882-2975-8069</p>
-                  <p class="kop" style="font-size:9.5pt;">Laman puskesmas-kaliwiro.wonosobokab.go.id, Pos-el pkmkaliwiro@gmail.com</p>
-                </td>
-              </tr>
-            </table>
+    // ==================== MONITORING MINGGUAN & SASARAN ====================
+    window.switchMonSub = function(sub) {
+      ['viewMonInput', 'viewMonSasaran', 'viewMonSheet'].forEach(id => document.getElementById(id).classList.add('hidden'));
+      ['btnSubInput', 'btnSubSasaran', 'btnSubSheet'].forEach(id => {
+        document.getElementById(id).className = 'px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition';
+      });
 
-            <p class="kop" align="center" style="font-size:11pt; font-weight:bold; margin-top:6px; margin-bottom:10px;">
-              DOKUMENTASI PEMBERIAN PMT LOKAL BAGI ${kondisi} DESA ${desa} HARI KE-${hariKe} TAHUN ${tahun}
-            </p>
-
-            <table width="100%" cellpadding="4" cellspacing="0" style="border-collapse:collapse;">
-              <tr>
-                <td width="50%" align="center" valign="top">${imgTag(fotoBahan)}</td>
-                <td width="50%" align="center" valign="top">${imgTag(fotoJadi)}</td>
-              </tr>
-              <tr>
-                <td colspan="2" align="center" valign="top" style="padding-top:8px;">
-                  ${imgTag(fotoPenerima)}
-                </td>
-              </tr>
-            </table>
-          </body>
-          </html>
-        `;
-
-        const blob = new Blob(['\ufeff', htmlWord], { type: 'application/msword' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `Dokumentasi_PMT_${desa}_${kondisi.replace(/\s+/g, '_')}_Hari_${hariKe}.doc`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        showToast('File Word ber-Kop & 3 foto tertanam berhasil diunduh!', 'success');
-      } finally {
-        if (btnWord) {
-          btnWord.disabled = false;
-          btnWord.innerHTML = '<i class="bi bi-file-earmark-word-fill text-base"></i><span class="text-[10px]">Word</span>';
-        }
+      if (sub === 'input') {
+        document.getElementById('viewMonInput').classList.remove('hidden');
+        document.getElementById('btnSubInput').className = 'px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white transition';
+        loadFormMingguan();
+      } else if (sub === 'sasaran') {
+        document.getElementById('viewMonSasaran').classList.remove('hidden');
+        document.getElementById('btnSubSasaran').className = 'px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white transition';
+        toggleAddSasFields();
+        loadDaftarSasaran();
+      } else if (sub === 'sheet') {
+        document.getElementById('viewMonSheet').classList.remove('hidden');
+        document.getElementById('btnSubSheet').className = 'px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white transition';
+        loadSheetMingguan();
       }
     };
 
